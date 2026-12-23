@@ -1,0 +1,23 @@
+{
+  "aciertos": {
+    "Plantillas": {
+      "normales": 0.7022,
+      "deformados": 0.3373
+    },
+    "HOG + SVM": {
+      "normales": 0.9737,
+      "deformados": 0.7279
+    },
+    "Red neuronal": {
+      "normales": 0.9936,
+      "deformados": 0.8863
+    },
+    "Red con aumento de datos": {
+      "normales": 0.9933,
+      "deformados": 0.9894
+    }
+  },
+  "fotos_simuladas": 0.983,
+  "webcam_simulada": 0.994,
+  "milisegundos_por_foto": 3.5
+}

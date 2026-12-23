@@ -1,26 +1,23 @@
+# Comprueba el estilo y pasa las pruebas en cada cambio
 name: Pruebas
 
-on:
-  push:
-  pull_request:
+on: [push, pull_request]
 
 jobs:
   pruebas:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements-local.txt
-      - name: Biblioteca del sistema que necesita OpenCV
-        run: sudo apt-get update -q && sudo apt-get install -y -q libgl1
-      - name: Dependencias (PyTorch para CPU, sin CUDA)
+      - name: Instalar (PyTorch, en su versión sin tarjeta gráfica)
         run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libgl1
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-local.txt
-      # Las dos pruebas de extremo a extremo necesitan MNIST, que no está en el repositorio,
-      # y se omiten solas; el resto usa datos sintéticos y el modelo de models/.
-      - name: Pruebas
-        run: pytest -q -rs
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest

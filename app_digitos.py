@@ -1,10 +1,8 @@
-"""Web de demostración (Streamlit): reconoce un dígito escrito a mano desde la cámara o una foto.
+"""La web: reconoce el número de una foto y enseña los pasos que ha dado.
 
-Ejecución en local:
     streamlit run app_digitos.py
 
-Publicada en https://digitos-mnist.streamlit.app (Streamlit Community Cloud la
-despliega desde este repositorio e instala solo requirements.txt).
+Está publicada en https://digitos-mnist.streamlit.app
 """
 
 from pathlib import Path
@@ -14,117 +12,88 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from src.inferencia import Clasificador
-from src.preprocesado import preprocesar
+from digitos.inferencia import reconocer
+from digitos.preprocesado import preprocesar
 
-RAIZ = Path(__file__).resolve().parent
-FIGURAS = RAIZ / "reports" / "figuras"
-TABLA = RAIZ / "reports" / "resultados.md"
-UMBRAL_CONFIANZA = 0.6  # por debajo de esta confianza, la web responde «?»
-
-st.set_page_config(page_title="Reconocimiento de dígitos manuscritos", layout="wide")
+# Cada foto se llama como el número que tiene: 7.jpg es un 7
+EJEMPLOS = {ruta.stem: ruta for ruta in sorted((Path(__file__).parent / "ejemplos").glob("*.jpg"))}
 
 
-@st.cache_resource  # el modelo se carga una sola vez, no en cada interacción
-def cargar_clasificador():
-    """La red exportada a ONNX, lista para clasificar."""
-    return Clasificador()
+def abrir(archivo) -> np.ndarray:
+    """Pasa a OpenCV la foto que llega de la cámara o del ordenador."""
+    return cv2.imdecode(np.frombuffer(archivo.getvalue(), np.uint8), cv2.IMREAD_COLOR)
 
 
-def leer_imagen(archivo):
-    """Convierte el archivo subido (o la foto de la cámara) en una imagen de OpenCV (BGR)."""
-    datos = np.frombuffer(archivo.getvalue(), np.uint8)
-    return cv2.imdecode(datos, cv2.IMREAD_COLOR)
+def en_porcentaje(probabilidad: float) -> str:
+    if probabilidad > 0.999:
+        return "más del 99,9 %"  # redondeado saldría 100 %, y la red nunca está segura del todo
+    return f"{100 * probabilidad:.1f} %".replace(".", ",")
 
 
-def porcentaje(p):
-    """Probabilidad con coma decimal; nunca muestra un «100 %» redondeado."""
-    return "más del 99,9 %" if p >= 0.9995 else f"{100 * p:.1f} %".replace(".", ",")
-
-
-def ampliar(imagen, lado=196):
-    """Amplía una imagen pequeña (como la de 28x28) para verla bien, sin suavizar los píxeles."""
-    imagen = (imagen * 255).astype(np.uint8) if imagen.dtype != np.uint8 else imagen
-    return cv2.resize(imagen, (lado, lado), interpolation=cv2.INTER_NEAREST)
-
-
-def mostrar_prediccion(imagen_bgr, fondo="auto"):
-    """Preprocesa la imagen, la clasifica y enseña cada paso y la probabilidad de cada dígito."""
-    resultado = preprocesar(imagen_bgr, fondo=fondo)
-    if resultado.imagen_28 is None:
-        st.warning(
-            "No encuentro ningún dígito. Prueba con el dígito más grande y centrado, un trazo más "
-            "grueso (rotulador) y buena luz, sin otros objetos en la imagen."
-        )
+def ensenar(foto: np.ndarray) -> None:
+    """Escribe el número que ha reconocido y debajo dibuja los tres pasos."""
+    digito = preprocesar(foto)
+    if digito is None:
+        st.warning("No encuentro ningún número. Prueba con más luz y escríbelo más grande.")
         return
+    probabilidades = reconocer(digito.imagen)
+    st.header(f"Es un {probabilidades.argmax()}")
+    st.write(f"Probabilidad: {en_porcentaje(probabilidades.max())}")
 
-    prob = cargar_clasificador().probabilidades(resultado.imagen_28)
-    mejor = int(np.argmax(prob))
-    confianza = float(prob[mejor])
+    paso_1, paso_2, paso_3 = st.columns(3)
 
-    # Recuadro azul alrededor del dígito encontrado
-    original = cv2.cvtColor(imagen_bgr, cv2.COLOR_BGR2RGB)
-    x, y, w, h = resultado.caja
-    grosor = max(2, min(original.shape[:2]) // 150)
-    cv2.rectangle(original, (x, y), (x + w, y + h), (42, 120, 214), grosor)
+    paso_1.markdown("**1. Encuentra el número**")
+    x, y, ancho, alto = digito.caja
+    azul, grosor = (235, 99, 37), max(2, digito.foto.shape[1] // 120)
+    con_recuadro = cv2.rectangle(digito.foto.copy(), (x, y), (x + ancho, y + alto), azul, grosor)
+    paso_1.image(con_recuadro, channels="BGR", width="stretch")
 
-    col1, col2, col3 = st.columns([1.3, 1, 1.2])
-    with col1:
-        st.image(original, caption="Imagen y dígito detectado", width="stretch")
-    with col2:
-        st.image(ampliar(resultado.binaria), caption="Umbral adaptativo", width="stretch")
-        st.image(ampliar(resultado.imagen_28), caption="Entrada de la red (28x28, estilo MNIST)", width="stretch")
-    with col3:
-        if confianza >= UMBRAL_CONFIANZA:
-            st.metric("Dígito reconocido", str(mejor))
-            st.caption(f"Confianza: {porcentaje(confianza)}")
-        else:
-            st.metric("Dígito reconocido", "?")
-            st.caption(
-                f"Confianza: solo {porcentaje(confianza)}. La red duda: puede que el dígito sea ambiguo "
-                "o que el recorte no sea bueno."
-            )
-        tabla = pd.DataFrame({"Probabilidad (%)": 100 * prob}, index=[str(d) for d in range(10)])
-        st.bar_chart(tabla, horizontal=True, sort=False, color="#2a78d6", height=320)
+    paso_2.markdown("**2. Lo deja en 28 x 28**")
+    # Se agranda sin suavizar, para que se vean los píxeles
+    ampliada = cv2.resize(digito.imagen, (360, 360), interpolation=cv2.INTER_NEAREST)
+    paso_2.image(ampliada, width="stretch")
+
+    paso_3.markdown("**3. Calcula cuál es**")
+    barras = pd.DataFrame({"dígito": list("0123456789"), "probabilidad": probabilidades})
+    paso_3.bar_chart(
+        barras,
+        x="dígito",
+        y="probabilidad",
+        x_label="",
+        y_label="",
+        color="#2563eb",
+        horizontal=True,
+        height=300,
+    )
 
 
-# --- La página --------------------------------------------------------------------------
-
-st.title("Reconocimiento de dígitos manuscritos")
+st.set_page_config(page_title="¿Qué número es?")
+st.title("¿Qué número es?")
 st.write(
-    "Escribe un dígito (0-9) en un papel y muéstralo a la cámara o sube una foto. La imagen se "
-    "preprocesa para que se parezca a las de MNIST y la clasifica una red convolucional entrenada "
-    "con aumento de datos en PyTorch."
+    "Una red neuronal reconoce un número escrito a mano. Mira los ejemplos o prueba con uno tuyo: "
+    "escribe una cifra en un papel, que se vea grande, y hazle una foto."
 )
 
-pestana_camara, pestana_foto, pestana_estudio = st.tabs(["Cámara", "Subir foto", "Comparativa de métodos"])
+origen = st.segmented_control(
+    "De dónde sale la foto",
+    ["Un ejemplo", "La cámara", "Un archivo"],
+    default="Un ejemplo",
+    label_visibility="collapsed",
+)
+if origen == "La cámara":
+    archivo = st.camera_input("Haz la foto con el número en el centro")
+elif origen == "Un archivo":
+    archivo = st.file_uploader("La foto de un número", type=["jpg", "jpeg", "png"])
+else:
+    archivo = None
+    elegido = st.radio("Elige una foto", EJEMPLOS, horizontal=True)
+    ensenar(cv2.imread(str(EJEMPLOS[elegido])))
 
-with pestana_camara:
-    captura = st.camera_input("Haz una foto del dígito")
-    st.caption("Acerca el papel a la cámara para que el dígito salga grande y centrado.")
-    if captura is not None:
-        mostrar_prediccion(leer_imagen(captura), fondo="claro")  # con la cámara siempre es tinta sobre papel
+if archivo is not None:
+    ensenar(abrir(archivo))
 
-with pestana_foto:
-    archivo = st.file_uploader("Foto de un dígito escrito a mano", type=["png", "jpg", "jpeg"])
-    if archivo is not None:
-        mostrar_prediccion(leer_imagen(archivo))
-
-with pestana_estudio:
-    st.write(
-        "Siete métodos evaluados con la misma partición de MNIST: del más sencillo (comparar con "
-        "plantillas mediante SSIM) a una red convolucional con aumento de datos. El test perturbado "
-        "gira, desplaza y escala cada dígito para medir la robustez."
-    )
-    if TABLA.exists():
-        st.markdown(TABLA.read_text(encoding="utf-8"))
-    for nombre, pie in [
-        ("resultados.png", "Exactitud de cada método en el test original y en el perturbado."),
-        ("curva_aprendizaje.png", "Exactitud según el número de imágenes de entrenamiento."),
-        ("confusion_cnn.png", "Errores de la red convolucional por dígito."),
-    ]:
-        ruta = FIGURAS / nombre
-        if ruta.exists():
-            st.image(str(ruta), caption=pie, width="stretch")
-
-st.caption("La red se ejecuta con ONNX Runtime. Código y metodología en el README del repositorio.")
+st.caption(
+    "Hecho con PyTorch, OpenCV y Streamlit. Los ejemplos son dígitos de MNIST puestos sobre un "
+    "papel simulado. "
+    "[Código en GitHub](https://github.com/AngelorumCSE/reconocimiento-digitos-manuscritos)"
+)
