@@ -99,6 +99,5 @@ without data augmentation drops to 88.6%.
 
 ---
 
-Empezó en las prácticas de Tratamiento Digital de Voz e Imagen, una asignatura de la Universidad de Málaga
-(curso 2023-24). Los dígitos son de [MNIST](https://en.wikipedia.org/wiki/MNIST_database), de Yann LeCun
-y Corinna Cortes, con licencia CC BY-SA 3.0. El código tiene licencia [MIT](LICENSE).
+Los dígitos son de [MNIST](https://en.wikipedia.org/wiki/MNIST_database), de Yann LeCun y Corinna Cortes,
+con licencia CC BY-SA 3.0. El código tiene licencia [MIT](LICENSE).
